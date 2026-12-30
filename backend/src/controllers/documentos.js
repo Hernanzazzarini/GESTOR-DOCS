@@ -1,5 +1,5 @@
 import { CATEGORIAS } from '../config/categorias.js';
-import { puedeEditar, puedeEliminar, puedeVerCategoria } from '../config/permisos.js';
+import { puedeEditar, puedeEliminar, puedePublicar, puedeVerCategoria } from '../config/permisos.js';
 import { validarDatos } from '../servicios/datos-documento.js';
 import { ErrorHttp } from '../servicios/errores.js';
 
@@ -12,6 +12,15 @@ function validarId(id) {
 function exigirCategoria(perfil, categoria) {
   if (!puedeVerCategoria(perfil, categoria)) throw new ErrorHttp(403, 'No tenés habilitado este módulo.');
 }
+
+/** En una categoría "soloAdmin" (hoy ninguna) solo el admin sube archivos o agrega tipos. */
+function exigirCarga(perfil, categoria) {
+  if (categoria?.soloAdmin && !puedePublicar(perfil)) {
+    throw new ErrorHttp(403, `En ${categoria.nombre} solo el administrador puede cargar documentos.`);
+  }
+}
+
+const MAXIMO_PUBLICACIONES = 30;
 
 /**
  * Para un archivo ya subido la categoría sale del nombre de su carpeta en Drive.
@@ -46,6 +55,7 @@ export function crearControladorDocumentos(documentos, tipos) {
       res.json({
         categorias: (await tipos.categorias()).filter((c) => puedeVerCategoria(perfil, c)),
         puedeEliminar: puedeEliminar(perfil),
+        puedePublicar: puedePublicar(perfil), // publicar en Clientes (solo admin)
         email: req.usuario.email, // para saber qué documentos puede editar
       });
     },
@@ -53,7 +63,16 @@ export function crearControladorDocumentos(documentos, tipos) {
     // POST /api/categorias/:categoria/tipos  { nombre }  → el tipo creado (409 si el nombre ya existe)
     async agregarTipo(req, res) {
       const categoria = CATEGORIAS.find((c) => c.id === req.params.categoria);
-      if (categoria) exigirCategoria(req.usuario.perfil, categoria);
+      if (categoria) {
+        exigirCategoria(req.usuario.perfil, categoria);
+        exigirCarga(req.usuario.perfil, categoria);
+        if (categoria.tiposFijos) {
+          throw new ErrorHttp(
+            403,
+            `En ${categoria.nombre} no se agregan tipos desde la app: creá la carpeta en Drive, dentro de "${categoria.nombre}".`,
+          );
+        }
+      }
       res.status(201).json(await tipos.agregar(req.params.categoria, req.body?.nombre));
     },
 
@@ -70,6 +89,13 @@ export function crearControladorDocumentos(documentos, tipos) {
     //            copias, areasImpresion ("Depósito,Planta") — el área es el área de uso (el tipo)
     async subir(req, res) {
       const { categoria, tipo } = await validarCategoriaYTipo(req.usuario.perfil, req.body?.categoria, req.body?.tipo);
+      exigirCarga(req.usuario.perfil, categoria);
+      if (categoria.soloPublicaciones) {
+        throw new ErrorHttp(
+          403,
+          `En ${categoria.nombre} no se suben archivos: el administrador los publica desde su carpeta con el botón "Clientes…".`,
+        );
+      }
       const { nombre, datos } = validarDatos(req.body, req.file.originalname, opcionesDatos(categoria, tipo.nombre));
       const doc = await documentos.subir(
         categoria,
@@ -106,10 +132,42 @@ export function crearControladorDocumentos(documentos, tipos) {
     },
 
     // DELETE /api/documentos/:id
+    // El original va a la papelera junto con sus publicaciones. Una publicación (en Clientes) no
+    // se elimina desde acá: el admin la desmarca con PUT /publicaciones desde la carpeta original.
     async eliminar(req, res) {
       validarId(req.params.id);
       await documentos.eliminar(req.params.id, permitirPara(req.usuario.perfil));
       res.status(204).end();
+    },
+
+    // GET /api/documentos/:id/publicaciones  → { destinos: ["clientes/general", …] }  (solo admin)
+    async publicaciones(req, res) {
+      validarId(req.params.id);
+      res.json({ destinos: await documentos.publicaciones(req.params.id) });
+    },
+
+    // PUT /api/documentos/:id/publicaciones  { destinos: ["clientes/general", "analisis/alergenos"] }
+    // Deja el documento publicado exactamente ahí (vacío = en ninguna otra carpeta). Solo admin.
+    async publicar(req, res) {
+      validarId(req.params.id);
+      const lista = req.body?.destinos;
+      if (!Array.isArray(lista)) throw new ErrorHttp(400, 'Faltan las carpetas donde publicar.');
+      const unicos = [...new Set(lista.map((d) => String(d)))];
+      if (unicos.length > MAXIMO_PUBLICACIONES) {
+        throw new ErrorHttp(400, `Se puede publicar en hasta ${MAXIMO_PUBLICACIONES} carpetas.`);
+      }
+      const destinos = [];
+      for (const d of unicos) {
+        const [categoriaId, tipoId, ...resto] = d.split('/');
+        const encontrado = resto.length ? null : await tipos.buscar(categoriaId ?? '', tipoId ?? '');
+        if (!encontrado) throw new ErrorHttp(400, `La carpeta "${d}" no existe.`);
+        // Solo se publica en categorías hechas para eso (Clientes), no en las carpetas internas
+        if (!encontrado.categoria.soloPublicaciones) {
+          throw new ErrorHttp(400, `Solo se puede publicar en ${CATEGORIAS.filter((c) => c.soloPublicaciones).map((c) => c.nombre).join(' o ')}.`);
+        }
+        destinos.push(encontrado);
+      }
+      res.json({ destinos: await documentos.publicar(req.params.id, destinos, req.usuario.email) });
     },
   };
 }

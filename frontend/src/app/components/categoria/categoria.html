@@ -3,7 +3,7 @@
 
   <main class="contenido">
     <p class="migas">
-      @if (esProcedimiento) {
+      @if (esModuloPropio) {
         <a routerLink="/">Inicio</a> › {{ categoria?.nombre }}
       } @else {
         <a routerLink="/">Inicio</a> › <a routerLink="/documentos">Documentación</a>
@@ -30,7 +30,7 @@
             <p class="subtitle">{{ categoria.descripcion }}</p>
           }
         </div>
-        @if (!formularioAbierto) {
+        @if (!formularioAbierto && puedeCargar) {
           <button type="button" class="btn-primary btn-subir" (click)="abrirFormulario()">
             <span aria-hidden="true">＋</span> {{ esProcedimiento ? 'Cargar procedimiento' : 'Subir documento' }}
           </button>
@@ -52,7 +52,7 @@
             <span class="tipo-nombre">{{ t.nombre }}</span>
           </button>
         }
-        @if (!agregandoTipo) {
+        @if (!agregandoTipo && puedeAgregarTipo) {
           <button
             type="button"
             class="tipo tipo-agregar"
@@ -60,7 +60,7 @@
             (click)="abrirNuevoTipo()"
           >
             <span class="tipo-icono" aria-hidden="true">＋</span>
-            <span class="tipo-nombre">{{ esProcedimiento ? 'Agregar área' : 'Agregar tipo' }}</span>
+            <span class="tipo-nombre">{{ textoAgregarTipo }}</span>
           </button>
         }
       </nav>
@@ -68,13 +68,13 @@
       <!-- Agregar un tipo de análisis (no se puede repetir el nombre) -->
       @if (agregandoTipo) {
         <form class="card nuevo-tipo" (ngSubmit)="guardarNuevoTipo()">
-          <label for="nuevo-tipo">Nombre {{ esProcedimiento ? 'de la nueva área de uso' : 'del nuevo tipo de análisis' }}</label>
+          <label for="nuevo-tipo">Nombre {{ etiquetaNuevoTipo }}</label>
           <div class="nuevo-tipo-fila">
             <input
               id="nuevo-tipo"
               name="nuevoTipo"
               type="text"
-              [placeholder]="esProcedimiento ? 'Ej.: Mantenimiento' : 'Ej.: Metales pesados'"
+              [placeholder]="ejemploNuevoTipo"
               autocomplete="off"
               [maxlength]="largoMaximoTipo"
               [(ngModel)]="nombreNuevoTipo"
@@ -101,6 +101,53 @@
 
       @if (mensajeExito && !formularioAbierto) {
         <div class="alert success-alert">{{ mensajeExito }}</div>
+      }
+
+      <!-- Publicar un documento en Clientes (solo admin) -->
+      @if (publicando) {
+        <section class="card formulario publicar">
+          <div class="formulario-cabecera">
+            <div>
+              <h3>🌎 Publicar en Clientes</h3>
+              <p class="nota">
+                Marcá en qué subcarpetas de Clientes tiene que aparecer "{{ publicando.nombre }}". El original queda en
+                {{ categoria.nombre }} › {{ nombreTipo }}; si lo corregís, en Clientes se ve corregido.
+              </p>
+            </div>
+            <button type="button" class="cerrar" (click)="cerrarPublicar()" [disabled]="guardandoPublicaciones" aria-label="Cerrar">×</button>
+          </div>
+
+          @if (cargandoPublicaciones) {
+            <p class="cargando">Buscando dónde está publicado…</p>
+          } @else {
+            <fieldset class="destinos" [disabled]="guardandoPublicaciones">
+              @for (g of gruposPublicar; track g.nombre) {
+                <div class="destino-grupo">
+                  <span class="destino-titulo"><span aria-hidden="true">{{ g.icono }}</span> {{ g.nombre }}</span>
+                  <div class="destino-opciones">
+                    @for (o of g.opciones; track o.clave) {
+                      <label class="destino" [class.elegido]="destinosPanel.has(o.clave)">
+                        <input type="checkbox" [checked]="destinosPanel.has(o.clave)" (change)="alternarDestino(destinosPanel, o.clave)" />
+                        {{ o.nombre }}
+                      </label>
+                    }
+                  </div>
+                </div>
+              }
+            </fieldset>
+          }
+
+          @if (errorPublicar) {
+            <div class="alert error-alert">{{ errorPublicar }}</div>
+          }
+          <div class="pie-formulario">
+            <span class="nota">{{ destinosPanel.size }} carpeta{{ destinosPanel.size === 1 ? '' : 's' }} marcada{{ destinosPanel.size === 1 ? '' : 's' }}</span>
+            <button type="button" class="btn-link" (click)="cerrarPublicar()" [disabled]="guardandoPublicaciones">Cancelar</button>
+            <button type="button" class="btn-primary" (click)="guardarPublicar()" [disabled]="guardandoPublicaciones || cargandoPublicaciones">
+              {{ guardandoPublicaciones ? 'Guardando…' : 'Guardar' }}
+            </button>
+          </div>
+        </section>
       }
 
       <!-- Subir (o editar los datos de un documento) -->
@@ -383,6 +430,32 @@
                 }
               </div>
             </div>
+
+            <!-- Publicar también en Clientes (solo admin, al subir) -->
+            @if (puedePublicar && !editando) {
+              <div class="paso">
+                <span class="paso-numero">{{ esProcedimiento ? 5 : 4 }}</span>
+                <div class="paso-cuerpo">
+                  <span class="paso-titulo">Publicar también en Clientes <span class="nota">(opcional)</span></span>
+                  <div class="destinos">
+                    @for (g of gruposPublicar; track g.nombre) {
+                      <div class="destino-grupo">
+                        <span class="destino-titulo"><span aria-hidden="true">{{ g.icono }}</span> {{ g.nombre }}</span>
+                        <div class="destino-opciones">
+                          @for (o of g.opciones; track o.clave) {
+                            <label class="destino" [class.elegido]="destinosSubida.has(o.clave)">
+                              <input type="checkbox" [checked]="destinosSubida.has(o.clave)" (change)="alternarDestino(destinosSubida, o.clave)" />
+                              {{ o.nombre }}
+                            </label>
+                          }
+                        </div>
+                      </div>
+                    }
+                  </div>
+                  <small class="nota">El archivo se guarda una sola vez; en Clientes queda un acceso directo.</small>
+                </div>
+              </div>
+            }
           </fieldset>
 
           @if (progreso !== null && !editando) {
@@ -456,7 +529,10 @@
           <div class="vacio vacio-grande">
             <span class="vacio-icono" aria-hidden="true">{{ iconoTipo(tipo) }}</span>
             <p>Todavía no hay {{ palabraDoc }}s de {{ nombreTipo }}.</p>
-            @if (!formularioAbierto) {
+            @if (!puedeCargar && puedePublicar) {
+              <p class="nota">Para agregar, entrá al documento en su carpeta y usá <b>Publicar en Clientes</b></p>
+            }
+            @if (!formularioAbierto && puedeCargar) {
               <button type="button" class="btn-primary" (click)="abrirFormulario()">Subir el primero</button>
             }
           </div>
@@ -487,11 +563,11 @@
               <input
                 type="search"
                 [(ngModel)]="filtros.texto"
-                [placeholder]="esProcedimiento ? 'Buscar por código, nombre, realizó o responsable' : 'Buscar por nombre, área o responsable'"
+                [placeholder]="conDatosProcedimiento ? 'Buscar por código, nombre, realizó o responsable' : 'Buscar por nombre, área o responsable'"
                 aria-label="Buscar"
               />
             </div>
-            @if (esProcedimiento) {
+            @if (conDatosProcedimiento) {
               <select [(ngModel)]="filtros.uso" aria-label="Filtrar por estado">
                 <option value="">En uso y obsoletos</option>
                 <option value="en-uso">En uso</option>
@@ -529,7 +605,7 @@
                 <thead>
                   <tr>
                     <th>Documento</th>
-                    @if (esProcedimiento) {
+                    @if (conDatosProcedimiento) {
                       <th>Código · Rev.</th>
                       <th>Estado</th>
                       <th>Copias impresas</th>
@@ -557,8 +633,13 @@
                           </span>
                           <span class="doc-texto">
                             <span class="doc-nombre">{{ d.nombre }}</span>
+                            @if (d.publicado) {
+                              <span class="publicado" title="Acceso directo: el archivo original está en otra carpeta">
+                                🔗 Publicado desde {{ d.publicado.desde ?? 'otra carpeta' }}
+                              </span>
+                            }
                             <small class="nota">
-                              @if (esProcedimiento) {
+                              @if (esProcedimiento || d.estadoUso) {
                                 Realizó {{ d.realizo || '—' }} · {{ formatearFecha(d.fechaRealizacion) }}
                               } @else {
                                 {{ formatearTamanio(d.tamanio) }}{{ d.subidoPor ? ' · subido por ' + d.subidoPor : '' }}
@@ -567,7 +648,7 @@
                           </span>
                         </button>
                       </td>
-                      @if (esProcedimiento) {
+                      @if (conDatosProcedimiento) {
                         <td class="celda-codigo">
                           <b class="sin-corte">{{ d.codigo || '—' }}</b>
                           <small class="nota sin-corte">Rev. {{ d.revision ?? '—' }}</small>
@@ -639,7 +720,11 @@
                             @if (puedeEditar(d)) {
                               <button type="button" class="accion" (click)="editar(d)">Editar</button>
                             }
-                            @if (puedeEliminar) {
+                            @if (puedePublicar && !d.publicado) {
+                              <button type="button" class="accion accion-publicar" (click)="abrirPublicar(d)">🌎 Clientes…</button>
+                            }
+                            <!-- Lo publicado en Clientes solo se ve y se descarga (se saca desde el original) -->
+                            @if (!d.publicado && puedeEliminar) {
                               <button type="button" class="accion accion-peligro" (click)="pedirConfirmacion(d)">Eliminar</button>
                             }
                           </div>
