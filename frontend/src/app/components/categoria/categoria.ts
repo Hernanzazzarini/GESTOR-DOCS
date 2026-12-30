@@ -71,7 +71,17 @@ const ICONOS_TIPO: Record<string, string> = {
   'seguridad-alimentaria': '🛡️',
   calidad: '✅',
   logistica: '🚚',
+  // Clientes (tipos de documentación)
+  analisis: '🧪',
+  procedimientos: '📋',
 };
+
+/** Un grupo de casillas de "Publicar en Clientes": la categoría con sus subcarpetas. */
+interface GrupoPublicar {
+  nombre: string;
+  icono: string;
+  opciones: { clave: string; nombre: string }[]; // clave = "categoria/tipo"
+}
 
 /** Entero entre 0 y máximo (los <input type="number"> devuelven null si están vacíos). */
 function esEntero(valor: number | null | undefined, maximo: number): boolean {
@@ -128,6 +138,8 @@ export class CategoriaComponent implements OnInit {
   readonly maximoCopias = MAXIMO_COPIAS;
 
   categoria: Categoria | null = null;
+  private todasCategorias: Categoria[] = []; // para elegir dónde publicar
+  puedePublicar = false; // solo el admin publica en Clientes
   tipo = '';
   private listaActual = ''; // "categoria/tipo" de la lista que se está mostrando
   puedeEliminar = false;
@@ -166,6 +178,14 @@ export class CategoriaComponent implements OnInit {
   errorTipo = '';
   guardandoTipo = false;
 
+  // Publicar en Clientes (solo admin)
+  destinosSubida = new Set<string>(); // elegidos en el formulario de subida
+  publicando: Documento | null = null; // documento con el panel "Publicar en Clientes" abierto
+  destinosPanel = new Set<string>();
+  cargandoPublicaciones = false;
+  guardandoPublicaciones = false;
+  errorPublicar = '';
+
   // Eliminación (confirmación en la misma fila, RF-07)
   confirmando: string | null = null;
   descargando: string | null = null; // id del archivo que se está descargando
@@ -180,6 +200,8 @@ export class CategoriaComponent implements OnInit {
         next: ([params, query, r]) => {
           this.cargandoCategoria = false;
           this.puedeEliminar = r.puedeEliminar;
+          this.puedePublicar = !!r.puedePublicar;
+          this.todasCategorias = r.categorias;
           this.miEmail = r.email.toLowerCase();
           // /documentos/:categoria o una ruta con la categoría fija (Procedimientos generales)
           const id = params.get('categoria') ?? this.route.snapshot.data['categoria'];
@@ -235,9 +257,48 @@ export class CategoriaComponent implements OnInit {
     return !!this.categoria?.procedimiento;
   }
 
+  /**
+   * La tabla muestra código, revisión, estado y copias impresas en Procedimientos generales y
+   * también donde se listan procedimientos publicados (por ejemplo Clientes › Procedimientos).
+   */
+  get conDatosProcedimiento(): boolean {
+    return this.esProcedimiento || this.docs.some((d) => !!d.estadoUso);
+  }
+
   /** "tipo de análisis" o "área de uso". */
   get etiquetaTipo(): string {
     return this.categoria?.etiquetaTipo ?? 'tipo de análisis';
+  }
+
+  /** Procedimientos y Clientes tienen su tarjeta en Inicio (no están dentro de Documentación). */
+  get esModuloPropio(): boolean {
+    return (this.categoria?.modulo ?? 'documentos') !== 'documentos';
+  }
+
+  /** En Clientes no se sube nada (ni el admin): los documentos llegan con "Publicar en Clientes". */
+  get puedeCargar(): boolean {
+    return !this.categoria?.soloPublicaciones;
+  }
+
+  /** Agregar tipos (subcarpetas). En Clientes nadie: la carpeta se crea en Drive y aparece sola. */
+  get puedeAgregarTipo(): boolean {
+    if (this.categoria?.tiposFijos) return false;
+    return !this.categoria?.soloAdmin || this.puedePublicar;
+  }
+
+  /** "Agregar tipo", "Agregar área". */
+  get textoAgregarTipo(): string {
+    return 'Agregar ' + this.etiquetaTipo.split(' ')[0];
+  }
+
+  /** "de la nueva área de uso", "del nuevo tipo de documentación". */
+  get etiquetaNuevoTipo(): string {
+    return this.esProcedimiento ? 'de la nueva área de uso' : `del nuevo ${this.etiquetaTipo}`;
+  }
+
+  get ejemploNuevoTipo(): string {
+    if (this.esProcedimiento) return 'Ej.: Mantenimiento';
+    return 'Ej.: Metales pesados';
   }
 
   /** "documento" o "procedimiento" (para los textos de la pantalla). */
@@ -508,6 +569,7 @@ export class CategoriaComponent implements OnInit {
           const anio = doc.fechaRealizacion?.slice(0, 4) ?? '';
           const codigo = doc.codigo ? `${doc.codigo} · ` : '';
           this.mensajeExito = `"${codigo}${doc.nombre}" se guardó en ${this.categoria!.nombre} › ${this.nombreTipo} › ${anio}.`;
+          this.publicarAlSubir(doc);
           if (this.tipo === tipoAlSubir) this.docs = [doc, ...this.docs];
           this.progreso = null;
           this.archivo = null;
@@ -522,6 +584,92 @@ export class CategoriaComponent implements OnInit {
       error: (err) => {
         this.progreso = null;
         this.errorSubida = describirError(err, 'No se pudo subir el archivo.');
+      },
+    });
+  }
+
+  // ── Publicar en Clientes (solo admin) ────────────────────────────────
+
+  /** Casillas de "Publicar en Clientes": las subcarpetas de Clientes (categorías "soloPublicaciones"). */
+  get gruposPublicar(): GrupoPublicar[] {
+    return this.todasCategorias
+      .filter((c) => c.soloPublicaciones)
+      .map((c) => ({
+        nombre: c.nombre,
+        icono: '🌎',
+        opciones: c.tipos.map((t) => ({ clave: `${c.id}/${t.id}`, nombre: t.nombre })),
+      }))
+      .filter((g) => g.opciones.length);
+  }
+
+  /** "clientes/analisis" → "Clientes › Análisis". */
+  nombreDestino(clave: string): string {
+    const [c, t] = clave.split('/');
+    const cat = this.todasCategorias.find((x) => x.id === c);
+    return `${cat?.nombre ?? c} › ${cat?.tipos.find((x) => x.id === t)?.nombre ?? t}`;
+  }
+
+  alternarDestino(conjunto: Set<string>, clave: string): void {
+    if (conjunto.has(clave)) conjunto.delete(clave);
+    else conjunto.add(clave);
+  }
+
+  /** Después de subir: si el admin marcó subcarpetas de Clientes, se publica ahí. */
+  private publicarAlSubir(doc: Documento): void {
+    const destinos = [...this.destinosSubida];
+    this.destinosSubida = new Set();
+    if (!destinos.length) return;
+    this.documentos.publicar(doc.id, destinos).subscribe({
+      next: (r) => (this.mensajeExito += ` También quedó publicado en: ${r.map((d) => this.nombreDestino(d)).join(', ')}.`),
+      error: (err) =>
+        (this.errorSubida = describirError(err, 'El documento se guardó, pero no se pudo publicar en Clientes.') +
+          ' Probá de nuevo con "Publicar en Clientes".'),
+    });
+  }
+
+  /** Abre el panel "Publicar en Clientes" con las subcarpetas donde ya está publicado. */
+  abrirPublicar(doc: Documento): void {
+    this.limpiarMensajes();
+    this.cancelarEdicion();
+    this.formularioAbierto = false;
+    this.publicando = doc;
+    this.destinosPanel = new Set();
+    this.errorPublicar = '';
+    this.cargandoPublicaciones = true;
+    this.documentos.publicaciones(doc.id).subscribe({
+      next: (destinos) => {
+        this.destinosPanel = new Set(destinos);
+        this.cargandoPublicaciones = false;
+      },
+      error: (err) => {
+        this.cargandoPublicaciones = false;
+        this.errorPublicar = describirError(err, 'No se pudo ver dónde está publicado.');
+      },
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  cerrarPublicar(): void {
+    this.publicando = null;
+    this.errorPublicar = '';
+  }
+
+  guardarPublicar(): void {
+    const doc = this.publicando;
+    if (!doc || this.guardandoPublicaciones || this.cargandoPublicaciones) return;
+    this.guardandoPublicaciones = true;
+    this.errorPublicar = '';
+    this.documentos.publicar(doc.id, [...this.destinosPanel]).subscribe({
+      next: (destinos) => {
+        this.guardandoPublicaciones = false;
+        this.publicando = null;
+        this.mensajeExito = destinos.length
+          ? `"${doc.nombre}" quedó publicado en: ${destinos.map((d) => this.nombreDestino(d)).join(', ')}.`
+          : `"${doc.nombre}" ya no está publicado en Clientes.`;
+      },
+      error: (err) => {
+        this.guardandoPublicaciones = false;
+        this.errorPublicar = describirError(err, 'No se pudo publicar.');
       },
     });
   }
@@ -609,6 +757,7 @@ export class CategoriaComponent implements OnInit {
   // ── Edición ──────────────────────────────────────────────────────────
 
   puedeEditar(doc: Documento): boolean {
+    if (doc.publicado) return false; // se edita el original, en su carpeta
     if (this.puedeEliminar) return true; // admin y encargado (igual que el back end)
     return !!this.miEmail && [doc.subidoPor, doc.responsable].some((e) => e?.toLowerCase() === this.miEmail);
   }
@@ -674,6 +823,7 @@ export class CategoriaComponent implements OnInit {
   }
 
   private limpiarMensajes(): void {
+    this.publicando = null;
     this.mensajeExito = '';
     this.errorSubida = '';
     this.errorEliminar = '';
@@ -766,7 +916,7 @@ export class CategoriaComponent implements OnInit {
         if (this.editando?.id === doc.id) this.cancelarEdicion();
         this.eliminando = null;
         this.confirmando = null;
-        this.mensajeExito = `"${doc.nombre}" se envió a la papelera de Drive.`;
+        this.mensajeExito = `"${doc.nombre}" se envió a la papelera de Drive (y se quitó de Clientes, si estaba publicado).`;
       },
       error: (err) => {
         this.eliminando = null;

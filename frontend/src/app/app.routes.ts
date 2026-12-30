@@ -40,6 +40,16 @@ export const routes: Routes = [
     data: { pantalla: 'procedimientos', categoria: 'procedimientos' },
   },
 
+  // ── Módulo Clientes ──────────────────────────────────────────────────
+  // Documentos que el admin publica para enviar a clientes del exterior (categoría "clientes")
+  {
+    path: 'clientes',
+    loadComponent: () =>
+      import('./components/categoria/categoria').then((m) => m.CategoriaComponent),
+    canActivate: [authGuard, pantallaGuard],
+    data: { pantalla: 'clientes', categoria: 'clientes' },
+  },
+
   // ➕ Módulos nuevos acá, con canActivate: [authGuard, pantallaGuard] y data: { pantalla: '<id>' }
 
   { path: 'admin-usuarios', component: AdminUsuariosComponent, canActivate: [authGuard, adminGuard] },

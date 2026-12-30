@@ -287,6 +287,24 @@ Los avisos de vencimiento salen por el mismo Apps Script (los obsoletos no avisa
 Los usuarios que tienen módulos elegidos a mano en **Gestión de Usuarios** no lo ven hasta que
 el admin les tilde **Procedimientos generales**.
 
+### Clientes y "Publicar en Clientes"
+
+**Clientes** es otra tarjeta en Inicio (módulo `clientes`). **Ningún rol la ve por defecto**: el
+admin la tilda en **Gestión de Usuarios** a quien trata con clientes del exterior. Adentro tiene
+una carpeta por tipo de documentación (**Análisis**, **Procedimientos**). En Clientes **no se suben
+archivos ni se agregan tipos desde la app** (ni el admin): para sumar otra subcarpeta (Certificados…)
+se crea en Google Drive dentro de *Documentos generales › Clientes* y aparece sola en un minuto.
+El personal de Clientes solo ve y descarga.
+
+El **administrador** elige qué documentos van a Clientes y a qué subcarpeta: al subirlo (paso
+**Publicar también en Clientes**) o después con el botón **🌎 Clientes…** de la tabla. Solo se
+publica en Clientes (no en otras carpetas internas).
+El archivo se guarda una sola vez; en las otras carpetas queda un **acceso directo de Drive**, así
+que si se corrige el original se ve corregido en todas, y los avisos de vencimiento no se repiten.
+En la tabla, las publicaciones dicen "🔗 Publicado desde…". En Clientes **solo se ven y se
+descargan**: nadie las edita ni las quita desde ahí (ni el admin). Para sacar un documento de
+Clientes, el admin lo desmarca con **🌎 Clientes…** desde su carpeta original. Si se elimina el original, se quitan también sus publicaciones.
+
 ### Un módulo nuevo (por ejemplo "Mantenimiento")
 
 1. `frontend/src/app/permisos.ts`: sumá `'mantenimiento'` al tipo `Pantalla` y un objeto a

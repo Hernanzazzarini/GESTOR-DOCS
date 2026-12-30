@@ -16,7 +16,7 @@ export const ROLES: { id: Rol; texto: string }[] = [
   { id: 'admin', texto: 'Administrador' },
 ];
 
-export type Pantalla = 'documentos' | 'procedimientos';
+export type Pantalla = 'documentos' | 'procedimientos' | 'clientes';
 
 export interface DefPantalla {
   id: Pantalla;
@@ -40,6 +40,13 @@ export const PANTALLAS: DefPantalla[] = [
     descripcion: 'Cargá los procedimientos con código, revisión, estado, copias impresas y avisos de vencimiento.',
     icono: '📋',
     roles: ['admin', 'encargado', 'operador'],
+  },
+  {
+    id: 'clientes',
+    texto: 'Clientes',
+    descripcion: 'Documentación lista para descargar y enviar a los clientes del exterior.',
+    icono: '🌎',
+    roles: [], // ningún rol por defecto: el admin lo habilita a quien trata con clientes
   },
 ];
 

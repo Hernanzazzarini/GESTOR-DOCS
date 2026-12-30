@@ -2,11 +2,16 @@ import { pantallasPermitidas, puedeEliminar, rutaInicial } from './permisos';
 
 describe('permisos', () => {
   it('el admin ve todos los módulos aunque tenga una lista vacía', () => {
-    expect(pantallasPermitidas({ rol: 'admin', pantallas: [] })).toEqual(['documentos', 'procedimientos']);
+    expect(pantallasPermitidas({ rol: 'admin', pantallas: [] })).toEqual(['documentos', 'procedimientos', 'clientes']);
   });
 
   it('sin permisos propios se usan los del rol', () => {
     expect(pantallasPermitidas({ rol: 'operador' })).toEqual(['documentos', 'procedimientos']);
+  });
+
+  it('Clientes no viene con ningún rol: se habilita a mano', () => {
+    expect(pantallasPermitidas({ rol: 'encargado' })).not.toContain('clientes');
+    expect(pantallasPermitidas({ rol: 'operador', pantallas: ['clientes'] })).toEqual(['clientes']);
   });
 
   it('se puede habilitar solo Procedimientos generales', () => {

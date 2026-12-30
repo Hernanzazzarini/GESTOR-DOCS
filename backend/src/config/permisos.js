@@ -6,6 +6,7 @@
 const MODULOS = {
   documentos: ['admin', 'encargado', 'operador'],
   procedimientos: ['admin', 'encargado', 'operador'],
+  clientes: [], // ningún rol por defecto: el admin lo habilita a cada usuario
 };
 
 /** Módulos que usan la API (para dejar pasar a quien tenga al menos uno). */
@@ -29,6 +30,14 @@ export function moduloDeCategoria(categoria) {
 /** Ver, subir y editar documentos de una categoría exige tener su módulo habilitado. */
 export function puedeVerCategoria(perfil, categoria) {
   return puedeVerModulo(perfil, moduloDeCategoria(categoria));
+}
+
+/**
+ * Publicar un documento en Clientes (o sacarlo, desde su carpeta original),
+ * y subir o agregar tipos en una categoría "soloAdmin": solo el administrador.
+ */
+export function puedePublicar(perfil) {
+  return perfil?.rol === 'admin';
 }
 
 export function puedeEliminar(perfil) {

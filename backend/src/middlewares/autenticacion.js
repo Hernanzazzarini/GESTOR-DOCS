@@ -1,4 +1,4 @@
-import { puedeEliminar, puedeVerModulo } from '../config/permisos.js';
+import { puedeEliminar, puedePublicar, puedeVerModulo } from '../config/permisos.js';
 import { ErrorHttp } from '../servicios/errores.js';
 
 /**
@@ -36,6 +36,13 @@ export function requiereModulo(modulos) {
     }
     next();
   };
+}
+
+export function requierePermisoPublicar(req, _res, next) {
+  if (!puedePublicar(req.usuario?.perfil)) {
+    throw new ErrorHttp(403, 'Solo el administrador puede publicar documentos en Clientes.');
+  }
+  next();
 }
 
 export function requierePermisoEliminar(req, _res, next) {

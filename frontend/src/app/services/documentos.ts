@@ -55,6 +55,9 @@ export interface Categoria {
   modulo?: string; // sin definir: Documentación ("documentos")
   procedimiento?: boolean; // true: Procedimientos generales (pide código, revisión, copias…)
   etiquetaTipo?: string; // cómo se le dice a un tipo ("área de uso"); por defecto "tipo de análisis"
+  soloAdmin?: boolean; // true: solo el admin sube y agrega tipos
+  tiposFijos?: boolean; // true: sin "Agregar tipo" en la app (Clientes: la carpeta se crea en Drive)
+  soloPublicaciones?: boolean; // true: no se suben archivos, solo llegan publicados (Clientes)
   tipos: Tipo[];
 }
 
@@ -72,6 +75,7 @@ export const MAXIMO_COPIAS = 999;
 export interface RespuestaCategorias {
   categorias: Categoria[];
   puedeEliminar: boolean;
+  puedePublicar?: boolean; // publicar en Clientes (solo admin)
   email: string; // del usuario conectado
 }
 
@@ -95,6 +99,9 @@ export interface Documento {
   estadoUso?: EstadoUso | null;
   copias?: number | null; // cantidad de copias impresas
   areasImpresion?: string[]; // áreas donde están las copias impresas
+  // Si viene, es una publicación: un acceso directo a un documento que está en otra carpeta.
+  // Solo se ve y se descarga: no se edita ni se quita (el admin la saca desde el original).
+  publicado?: { idOriginal: string; desde: string | null };
 }
 
 /** Lo que se carga junto con el archivo (o al editarlo). */
@@ -197,6 +204,20 @@ export class DocumentosService {
   archivo(id: string, descargar = false): Observable<Blob> {
     const params = descargar ? { descargar: '1' } : undefined;
     return this.http.get(`${this.api}/documentos/${id}/archivo`, { responseType: 'blob', params });
+  }
+
+  /** Carpetas donde está publicado un documento: ["clientes/general", …] (solo admin). */
+  publicaciones(id: string): Observable<string[]> {
+    return this.http
+      .get<{ destinos: string[] }>(`${this.api}/documentos/${id}/publicaciones`)
+      .pipe(map((r) => r.destinos));
+  }
+
+  /** Deja el documento publicado exactamente en esas carpetas ("categoria/tipo"). Solo admin. */
+  publicar(id: string, destinos: string[]): Observable<string[]> {
+    return this.http
+      .put<{ destinos: string[] }>(`${this.api}/documentos/${id}/publicaciones`, { destinos })
+      .pipe(map((r) => r.destinos));
   }
 
   eliminar(id: string): Observable<void> {

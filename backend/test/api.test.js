@@ -30,8 +30,15 @@ function crearDriveFalso() {
         const padres = [...q.matchAll(/'([^']+)' in parents/g)].map((m) => m[1]);
         const nombre = q.match(/name = '((?:[^'\\]|\\.)*)'/)?.[1]?.replace(/\\(.)/g, '$1');
         const tipos = [...q.matchAll(/mimeType = '([^']+)'/g)].map((m) => m[1]);
+        // properties has { key='origen' and value='…' } (para buscar los accesos directos)
+        const prop = q.match(/properties has \{ key='([^']+)' and value='([^']+)' \}/);
         const files = [...archivos.values()].filter(
-          (f) => padres.includes(f.parents[0]) && tipos.includes(f.mimeType) && !f.trashed && (!nombre || f.name === nombre),
+          (f) =>
+            (!padres.length || padres.includes(f.parents[0])) &&
+            (!prop || f.properties?.[prop[1]] === prop[2]) &&
+            tipos.includes(f.mimeType) &&
+            !f.trashed &&
+            (!nombre || f.name === nombre),
         );
         return { data: { files } };
       },
@@ -82,6 +89,8 @@ const PERFILES = {
   'token-sin-rol': { uid: 'u4', email: 'y@olega.com.ar', perfil: null },
   'token-solo-docs': { uid: 'u5', email: 'd@olega.com.ar', perfil: { rol: 'operador', pantallas: ['documentos'] } },
   'token-solo-proc': { uid: 'u6', email: 'p@olega.com.ar', perfil: { rol: 'operador', pantallas: ['procedimientos'] } },
+  'token-clientes': { uid: 'u7', email: 'c@olega.com.ar', perfil: { rol: 'operador', pantallas: ['clientes'] } },
+  'token-encargado': { uid: 'u8', email: 'e@olega.com.ar', perfil: { rol: 'encargado' } },
 };
 
 function armar() {
@@ -548,6 +557,138 @@ describe('API gestor de documentación', () => {
       .set(como('token-solo-docs'))
       .send({ nombre: 'Otra' })
       .expect(403);
+  });
+
+  // ── Clientes y publicaciones ──────────────────────────────────────────
+
+  const ATAJO = 'application/vnd.google-apps.shortcut';
+  const publicar = (token, id, destinos) =>
+    request(app).put(`/api/documentos/${id}/publicaciones`).set(como(token)).send({ destinos });
+  const listarClientes = (token, tipo = 'analisis') =>
+    request(app).get(`/api/documentos?categoria=clientes&tipo=${tipo}`).set(como(token));
+
+  it('Clientes no lo ve ningún rol por defecto: solo el admin y a quien se lo habilitan', async () => {
+    const ids = async (token) =>
+      (await request(app).get('/api/categorias').set(como(token)).expect(200)).body.categorias.map((c) => c.id);
+    assert.ok(!(await ids('token-operador')).includes('clientes'));
+    assert.ok(!(await ids('token-encargado')).includes('clientes'));
+    assert.ok((await ids('token-admin')).includes('clientes'));
+    assert.deepEqual(await ids('token-clientes'), ['clientes']);
+    await listarClientes('token-operador').expect(403);
+    const { body } = await request(app).get('/api/categorias').set(como('token-admin')).expect(200);
+    assert.equal(body.puedePublicar, true);
+  });
+
+  it('el admin publica un análisis en Clientes: el personal de Clientes lo ve y lo descarga', async () => {
+    const { body: doc } = await subir(app, 'token-operador').expect(201);
+    const { body: r } = await publicar('token-admin', doc.id, ['clientes/analisis']).expect(200);
+    assert.deepEqual(r.destinos, ['clientes/analisis']);
+
+    // En Drive: un acceso directo (no una copia) dentro de Clientes / Análisis / 2026
+    const atajos = [...drive.archivos.values()].filter((f) => f.mimeType === ATAJO);
+    assert.equal(atajos.length, 1);
+    assert.equal(atajos[0].shortcutDetails.targetId, doc.id);
+    const anio = drive.archivos.get(atajos[0].parents[0]);
+    assert.equal(drive.archivos.get(drive.archivos.get(anio.parents[0]).parents[0]).name, 'Clientes');
+
+    const { body: lista } = await listarClientes('token-clientes').expect(200);
+    assert.equal(lista.length, 1);
+    assert.equal(lista[0].id, atajos[0].id);
+    assert.equal(lista[0].nombre, 'Análisis lote 12.pdf');
+    assert.equal(lista[0].fechaVencimiento, '2027-03-10'); // los datos del original
+    assert.deepEqual(lista[0].publicado, { idOriginal: doc.id, desde: 'Análisis › Aflatoxinas' });
+
+    const descarga = await request(app).get(`/api/documentos/${lista[0].id}/archivo?descargar=1`).set(como('token-clientes')).expect(200);
+    assert.equal(descarga.headers['content-type'], 'application/pdf');
+    assert.match(descarga.headers['content-disposition'], /An%C3%A1lisis%20lote%2012\.pdf/);
+    // …pero el original (en Análisis) no
+    await request(app).get(`/api/documentos/${doc.id}/archivo`).set(como('token-clientes')).expect(403);
+
+    // Sigue apareciendo una sola vez en Análisis (el acceso directo no está ahí)
+    const { body: enAnalisis } = await request(app).get('/api/documentos?categoria=analisis&tipo=aflatoxinas').set(como('token-operador'));
+    assert.equal(enAnalisis.length, 1);
+  });
+
+  it('solo el admin publica; en Clientes no se sube nada ni se agregan tipos desde la app', async () => {
+    // Una subcarpeta creada a mano en Drive: Documentos generales / Clientes / Certificados
+    const clientes = await drive.files.create({ requestBody: { name: 'Clientes', mimeType: CARPETA, parents: [ROOT] } });
+    await drive.files.create({ requestBody: { name: 'Certificados', mimeType: CARPETA, parents: [clientes.data.id] } });
+    const { body: doc } = await subir(app, 'token-operador').expect(201);
+    await publicar('token-operador', doc.id, ['clientes/analisis']).expect(403);
+    await publicar('token-encargado', doc.id, ['clientes/analisis']).expect(403);
+    await request(app).get(`/api/documentos/${doc.id}/publicaciones`).set(como('token-encargado')).expect(403);
+    await subir(app, 'token-clientes', { categoria: 'clientes', tipo: 'analisis' }).expect(403);
+    // En Clientes no se agregan tipos desde la app (ni el admin)…
+    await request(app).post('/api/categorias/clientes/tipos').set(como('token-clientes')).send({ nombre: 'Certificados' }).expect(403);
+    const sinAgregar = await request(app).post('/api/categorias/clientes/tipos').set(como('token-admin')).send({ nombre: 'Certificados' }).expect(403);
+    assert.match(sinAgregar.body.mensaje, /creá la carpeta en Drive/);
+
+    // …para sumar uno se crea la carpeta en Drive (arriba: Clientes / Certificados) y aparece sola
+    // En Clientes nadie sube archivos (ni el admin): solo llegan publicados
+    const directo = await subir(app, 'token-admin', { categoria: 'clientes', tipo: 'certificados' }).expect(403);
+    assert.match(directo.body.mensaje, /Clientes…/);
+    const { body } = await request(app).get('/api/categorias').set(como('token-clientes')).expect(200);
+    assert.deepEqual(body.categorias[0].tipos.map((t) => t.id), ['analisis', 'procedimientos', 'certificados']);
+  });
+
+  it('publicar deja exactamente las subcarpetas de Clientes pedidas (y solo en Clientes)', async () => {
+    const { body: doc } = await subir(app, 'token-operador').expect(201);
+    // En las carpetas internas no se publica
+    const interna = await publicar('token-admin', doc.id, ['clientes/analisis', 'procedimientos/calidad']).expect(400);
+    assert.match(interna.body.mensaje, /Solo se puede publicar en Clientes/);
+    await publicar('token-admin', doc.id, ['analisis/alergenos']).expect(400);
+    assert.equal([...drive.archivos.values()].filter((f) => f.mimeType === ATAJO).length, 0);
+
+    await publicar('token-admin', doc.id, ['clientes/analisis', 'clientes/procedimientos']).expect(200);
+    let actual = await request(app).get(`/api/documentos/${doc.id}/publicaciones`).set(como('token-admin')).expect(200);
+    assert.deepEqual(actual.body.destinos.sort(), ['clientes/analisis', 'clientes/procedimientos']);
+
+    await publicar('token-admin', doc.id, ['clientes/analisis']).expect(200);
+    actual = await request(app).get(`/api/documentos/${doc.id}/publicaciones`).set(como('token-admin')).expect(200);
+    assert.deepEqual(actual.body.destinos, ['clientes/analisis']);
+    const vivos = () => [...drive.archivos.values()].filter((f) => f.mimeType === ATAJO && !f.trashed).length;
+    assert.equal(vivos(), 1);
+
+    // Publicar de nuevo lo mismo no crea otro acceso directo
+    await publicar('token-admin', doc.id, ['clientes/analisis']).expect(200);
+    assert.equal(vivos(), 1);
+
+    await publicar('token-admin', doc.id, []).expect(200);
+    assert.equal(vivos(), 0);
+    await publicar('token-admin', doc.id, ['clientes/inventado']).expect(400);
+    await publicar('token-admin', doc.id, 'clientes/analisis').expect(400);
+  });
+
+  it('en Clientes nadie quita (ni el admin): se saca desde el original; borrar el original lo quita', async () => {
+    const { body: doc } = await subir(app, 'token-operador').expect(201);
+    await publicar('token-admin', doc.id, ['clientes/analisis']).expect(200);
+    const atajoId = (await listarClientes('token-admin').expect(200)).body[0].id;
+
+    // Desde Clientes no se elimina ni se quita
+    await request(app).delete(`/api/documentos/${atajoId}`).set(como('token-clientes')).expect(403);
+    await request(app).delete(`/api/documentos/${atajoId}`).set(como('token-encargado')).expect(403);
+    const admin = await request(app).delete(`/api/documentos/${atajoId}`).set(como('token-admin')).expect(403);
+    assert.match(admin.body.mensaje, /desde la carpeta original/);
+    assert.equal((await listarClientes('token-admin')).body.length, 1);
+
+    // El admin lo saca desmarcándolo desde la carpeta original; el original queda
+    await publicar('token-admin', doc.id, []).expect(200);
+    assert.equal((await listarClientes('token-admin')).body.length, 0);
+    assert.ok(!drive.archivos.get(doc.id).trashed);
+
+    await publicar('token-admin', doc.id, ['clientes/analisis']).expect(200);
+    await request(app).delete(`/api/documentos/${doc.id}`).set(como('token-admin')).expect(204);
+    assert.equal([...drive.archivos.values()].filter((f) => f.mimeType === ATAJO && !f.trashed).length, 0);
+    assert.equal((await listarClientes('token-admin')).body.length, 0);
+  });
+
+  it('una publicación no se edita (se edita el original y se ve actualizada)', async () => {
+    const { body: doc } = await subir(app, 'token-admin').expect(201);
+    await publicar('token-admin', doc.id, ['clientes/analisis']).expect(200);
+    const atajoId = (await listarClientes('token-admin')).body[0].id;
+    await request(app).patch(`/api/documentos/${atajoId}`).set(como('token-admin')).send(DATOS).expect(404);
+    await request(app).patch(`/api/documentos/${doc.id}`).set(como('token-admin')).send({ ...DATOS, nombre: 'Corregido' }).expect(200);
+    assert.equal((await listarClientes('token-clientes')).body[0].nombre, 'Corregido.pdf');
   });
 
   it('bloquea llamadas desde otros sitios web', async () => {
